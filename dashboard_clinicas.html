@@ -14,6 +14,7 @@
 <meta name="theme-color" content="#0e7490">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -24,10 +25,10 @@
 }
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
 
-.header{background:var(--primary);color:#fff;padding:14px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.header{background:var(--primary);color:#fff;padding:14px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .logo{font-size:17px;font-weight:700;letter-spacing:-.3px}
 .logo span{opacity:.6;font-weight:400;font-size:13px;margin-left:6px}
-.header-right{display:flex;align-items:center;gap:10px}
+.header-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end;min-width:0}
 .btn-settings{background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.3);color:#fff;padding:6px 13px;border-radius:8px;font-size:13px;cursor:pointer}
 .btn-settings:hover{background:rgba(255,255,255,.25)}
 
@@ -204,9 +205,58 @@ tr:hover td{background:#f8fafc}
   .plan-row-out{grid-template-columns:40px 1fr auto}
   .clinic-btn-grid{grid-template-columns:1fr 1fr}
 }
+
+/* Login — shown until Firebase Auth has a signed-in user */
+body.auth-locked > :not(#login-screen){display:none!important}
+#login-screen{
+  position:fixed;inset:0;z-index:1000;background:var(--bg);
+  display:flex;align-items:center;justify-content:center;padding:24px;
+}
+#login-screen.hidden{display:none!important}
+.login-card{
+  background:#fff;border:1px solid var(--border);border-radius:16px;
+  padding:28px 24px 24px;width:100%;max-width:400px;
+  box-shadow:0 10px 40px rgba(15,23,42,.08);
+}
+.login-brand{font-size:15px;font-weight:700;color:var(--primary);letter-spacing:-.2px}
+.login-title{font-size:22px;font-weight:800;letter-spacing:-.4px;margin:10px 0 4px}
+.login-sub{font-size:13px;color:var(--text-sm);margin-bottom:18px;line-height:1.45}
+.login-error{display:none;background:var(--danger-lt);color:#991b1b;border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.4;margin-bottom:14px}
+.login-error.show{display:block}
+.login-card .fg label{text-transform:none;letter-spacing:0;font-size:13px;font-weight:600}
+.login-card .fg+.fg{margin-top:12px}
+.login-card .btn{width:100%;justify-content:center;margin-top:16px}
+.login-card .btn:disabled{opacity:.65;cursor:default}
+#login-config-box{margin-top:18px;padding-top:16px;border-top:1px solid var(--border)}
+#login-fb-config{width:100%;font-family:monospace;font-size:11px;padding:8px;border:1px solid var(--border);border-radius:8px;resize:vertical}
 </style>
 </head>
-<body>
+<body class="auth-locked">
+
+<div id="login-screen">
+  <div class="login-card">
+    <div class="login-brand">🏥 Gestão Financeira</div>
+    <h1 class="login-title">Entrar</h1>
+    <p class="login-sub">Inicia sessão com o email e a palavra-passe da conta.</p>
+    <div id="login-error" class="login-error" role="alert"></div>
+    <form id="login-form" onsubmit="return fbLogin(event)">
+      <div class="fg">
+        <label for="login-email">Email</label>
+        <input id="login-email" name="email" type="email" autocomplete="username" required>
+      </div>
+      <div class="fg">
+        <label for="login-password">Palavra-passe</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <button class="btn btn-primary" id="login-submit" type="submit">Entrar</button>
+    </form>
+    <div id="login-config-box" style="display:none">
+      <div class="info-box">Cola o <code style="background:#dbeafe;padding:1px 4px;border-radius:3px">firebaseConfig</code> (o mesmo das Definições). Guardar só grava a configuração neste dispositivo — não lê nem escreve na base de dados.</div>
+      <textarea id="login-fb-config" rows="4" spellcheck="false" placeholder="Cola aqui o firebaseConfig"></textarea>
+      <button type="button" class="btn btn-ghost" onclick="fbSaveLoginConfig()">Guardar configuração</button>
+    </div>
+  </div>
+</div>
 
 <div class="header">
   <div class="logo">🏥 Gestão Financeira <span>· Clínicas</span></div>
@@ -215,6 +265,7 @@ tr:hover td{background:#f8fafc}
     <span id="sync-status" style="font-size:11px;font-weight:600;color:var(--text-sm);cursor:pointer" onclick="openSettings()" title="Estado de sincronização">💾 Local</span>
     <button class="btn-settings" id="btn-refresh" onclick="manualSync()" title="Atualizar dados agora">🔄</button>
     <button class="btn-settings" onclick="openSettings()">⚙ Definições</button>
+    <button class="btn-settings" id="btn-logout" type="button" onclick="fbLogout()" title="Terminar sessão">Sair</button>
   </div>
 </div>
 
@@ -1379,7 +1430,8 @@ function setupPWA(){
 //  FIREBASE SYNC
 // ═══════════════════════════════
 const FB_CONFIG_KEY='clinica_firebase_config';
-let fbDb=null, fbEnabled=false, fbPushPending=0, fbListening=false, fbSaveTimer=null;
+let fbDb=null, fbAuth=null, fbUser=null, fbEnabled=false, fbPushPending=0, fbListening=false, fbSaveTimer=null;
+let fbHydrated=false, fbPrivHydrated=false, appStarted=false, fbSyncGen=0;
 
 function fbStatus(status){
   const el=document.getElementById('sync-status');
@@ -1395,56 +1447,116 @@ function fbStatus(status){
   el.textContent=s.t; el.style.color=s.c;
 }
 
-function fbInit(){
+function fbReadConfig(){
   const raw=localStorage.getItem(FB_CONFIG_KEY);
-  if(!raw){fbStatus('local');return;}
-  let cfg;
-  try{cfg=JSON.parse(raw);}catch(e){fbStatus('local');return;}
-  if(!cfg.databaseURL){fbStatus('local');return;}
+  if(!raw) return null;
+  try{return JSON.parse(raw);}catch(e){return null;}
+}
+function fbNormalizeConfig(cfg){
+  if(!cfg||typeof cfg!=='object') return null;
+  const c=Object.assign({},cfg);
+  if(!c.authDomain&&c.projectId) c.authDomain=c.projectId+'.firebaseapp.com';
+  return c;
+}
+// Initializes the Firebase app and Auth only. Does not open the database.
+function fbEnsureApp(){
+  if(typeof firebase==='undefined'||!firebase.auth) return false;
+  const cfg=fbNormalizeConfig(fbReadConfig());
+  if(!cfg||!cfg.apiKey||!cfg.databaseURL) return false;
+  if(!firebase.apps.length) firebase.initializeApp(cfg);
+  if(!fbAuth) fbAuth=firebase.auth();
+  return true;
+}
+// Drop listeners and cancel any debounced write. Never calls set().
+function fbStopSync(){
+  fbSyncGen++;
+  clearTimeout(fbSaveTimer);
+  fbSaveTimer=null;
+  fbPushPending=0;
+  fbHydrated=false;
+  fbPrivHydrated=false;
+  fbEnabled=false;
+  fbListening=false;
+  if(fbDb){
+    try{fbDb.ref('clinica_v3').off();}catch(e){}
+    try{fbDb.ref('clinica_privado').off();}catch(e){}
+    try{fbDb.goOffline();}catch(e){}
+  }
+}
+function fbAttachListeners(gen){
+  // Main state listener
+  fbDb.ref('clinica_v3').on('value',snap=>{
+    if(gen!==fbSyncGen||!fbUser) return;
+    if(fbPushPending>0)return; // we just pushed, ignore echo
+    const val=snap.val();
+    if(val){
+      // Use localStorage→load() so null-guards run
+      // (Firebase stores {} as null; direct S=val would break renders)
+      localStorage.setItem(SK,JSON.stringify(val));
+      load();
+      fbRenderAll();
+    }
+    // Only allow set() after this snapshot is applied. A save of the
+    // default/empty state before that would overwrite the whole node.
+    if(gen!==fbSyncGen||!fbUser) return;
+    fbHydrated=true;
+    fbStatus('synced');
+  },()=>{if(gen===fbSyncGen) fbStatus('offline');});
+  // Privado listener
+  fbDb.ref('clinica_privado').on('value',snap=>{
+    if(gen!==fbSyncGen||!fbUser) return;
+    if(fbPushPending>0)return;
+    const val=snap.val();
+    if(val){
+      localStorage.setItem(PRIV_KEY,JSON.stringify(val));
+      loadPrivado(); // sanitizes null values (Firebase stores [] as null)
+      const pp=document.getElementById('panel-privado');
+      if(pp&&pp.classList.contains('active'))renderPrivado();
+    }
+    if(gen!==fbSyncGen||!fbUser) return;
+    fbPrivHydrated=true;
+  });
+}
+
+function fbInit(){
+  // No database reads or writes until Auth has a signed-in user.
+  if(!fbUser){fbStatus('local');return;}
+  if(!fbEnsureApp()){fbStatus('local');return;}
   try{
-    // Avoid re-initialising if already done
-    if(!firebase.apps.length) firebase.initializeApp(cfg);
     fbDb=firebase.database();
+    try{fbDb.goOnline();}catch(e){}
     fbEnabled=true;
     // Don't show 'A ligar…' — keeps showing 'Local' until first sync arrives
     if(!fbListening){
       fbListening=true;
-      // Main state listener
-      fbDb.ref('clinica_v3').on('value',snap=>{
-        if(fbPushPending>0)return; // we just pushed, ignore echo
-        const val=snap.val();
-        if(val){
-          // Use localStorage→load() so null-guards run
-          // (Firebase stores {} as null; direct S=val would break renders)
-          localStorage.setItem(SK,JSON.stringify(val));
-          load();
-          fbRenderAll();
+      fbHydrated=false;
+      fbPrivHydrated=false;
+      const gen=fbSyncGen;
+      const uid=fbUser.uid;
+      // Wait for the ID token so the first listen already satisfies auth rules.
+      fbUser.getIdToken().then(()=>{
+        if(gen!==fbSyncGen||!fbUser||fbUser.uid!==uid||!fbDb){
+          if(gen===fbSyncGen) fbListening=false;
+          return;
         }
-        fbStatus('synced');
-      },()=>fbStatus('offline'));
-      // Privado listener
-      fbDb.ref('clinica_privado').on('value',snap=>{
-        if(fbPushPending>0)return;
-        const val=snap.val();
-        if(val){
-          localStorage.setItem(PRIV_KEY,JSON.stringify(val));
-          loadPrivado(); // sanitizes null values (Firebase stores [] as null)
-          const pp=document.getElementById('panel-privado');
-          if(pp&&pp.classList.contains('active'))renderPrivado();
-        }
+        fbAttachListeners(gen);
+      }).catch(()=>{
+        if(gen===fbSyncGen){fbListening=false;fbStatus('offline');}
       });
     }
-  }catch(e){console.error('Firebase error',e);fbStatus('local');}
+  }catch(e){console.error('Firebase error',e);fbEnabled=false;fbStatus('local');}
 }
 
 function fbSave(){
-  if(!fbEnabled||!fbDb)return;
+  // Refuse the write until signed in AND the clinica_v3 snapshot has loaded.
+  if(!fbEnabled||!fbDb||!fbUser||!fbHydrated) return;
   // Debounce: collapse rapid saves into one write after 800ms idle.
   // Keep fbPushPending=1 the entire time (timer pending + write in flight)
   // so the Firebase echo-back listener never fires with stale data.
   clearTimeout(fbSaveTimer);
   fbPushPending=1;
   fbSaveTimer=setTimeout(()=>{
+    if(!fbEnabled||!fbDb||!fbUser||!fbHydrated){fbPushPending=0;return;}
     fbStatus('saving');
     const snap=JSON.parse(JSON.stringify(S)); // snapshot S at write time
     fbDb.ref('clinica_v3').set(snap)
@@ -1454,7 +1566,7 @@ function fbSave(){
   },800);
 }
 function fbSavePrivado(){
-  if(!fbEnabled||!fbDb)return;
+  if(!fbEnabled||!fbDb||!fbUser||!fbPrivHydrated) return;
   fbDb.ref('clinica_privado').set(P)
     .catch(()=>fbStatus('offline'));
 }
@@ -1478,23 +1590,30 @@ function manualSync(){
   if(btn){btn.textContent='⏳';btn.disabled=true;}
   const restore=()=>{if(btn){btn.textContent='🔄';btn.disabled=false;}};
 
-  if(fbEnabled&&fbDb){
+  if(fbUser&&fbEnabled&&fbDb){
     fbStatus('connect');
+    const gen=fbSyncGen;
     // Fetch latest data from Firebase right now
     fbDb.ref('clinica_v3').once('value',snap=>{
+      if(gen!==fbSyncGen||!fbUser){restore();return;}
       const val=snap.val();
       if(val){
         localStorage.setItem(SK,JSON.stringify(val));
         load();
         fbRenderAll();
       }
+      if(gen!==fbSyncGen||!fbUser){restore();return;}
+      fbHydrated=true;
       fbStatus('synced');
       restore();
-    },()=>{fbStatus('offline');restore();});
+    },()=>{if(gen===fbSyncGen) fbStatus('offline');restore();});
     // Also refresh privado
     fbDb.ref('clinica_privado').once('value',snap=>{
+      if(gen!==fbSyncGen||!fbUser) return;
       const val=snap.val();
       if(val){localStorage.setItem(PRIV_KEY,JSON.stringify(val));loadPrivado();}
+      if(gen!==fbSyncGen||!fbUser) return;
+      fbPrivHydrated=true;
       const pp=document.getElementById('panel-privado');
       if(pp&&pp.classList.contains('active'))renderPrivado();
     });
@@ -1534,8 +1653,9 @@ function openSettings(){
 }
 function clearFirebaseConfig(){
   if(!confirm('Remover configuração Firebase? Os dados ficam guardados localmente.'))return;
+  fbStopSync();
+  fbDb=null;
   localStorage.removeItem(FB_CONFIG_KEY);
-  fbEnabled=false;fbDb=null;fbListening=false;
   document.getElementById('set-fb-config').value='';
   document.getElementById('set-fb-status').textContent='Não configurado';
   fbStatus('local');
@@ -6289,7 +6409,116 @@ function init(){
   updateKpis();
   // facturas tab renders on demand (renderFacturas called on tab switch)
 }
-init();
+
+function fbShowLoginError(msg){
+  const el=document.getElementById('login-error');
+  if(!el) return;
+  el.textContent=msg;
+  el.classList.add('show');
+}
+function fbClearLoginError(){
+  const el=document.getElementById('login-error');
+  if(!el) return;
+  el.textContent='';
+  el.classList.remove('show');
+}
+function fbAuthErrorMessage(err){
+  const code=(err&&err.code)||'';
+  if(code==='auth/invalid-email') return 'Email inválido.';
+  if(code==='auth/user-not-found'||code==='auth/wrong-password'||code==='auth/invalid-credential'||code==='auth/invalid-login-credentials')
+    return 'Email ou palavra-passe incorrectos.';
+  if(code==='auth/too-many-requests') return 'Demasiadas tentativas. Tenta novamente dentro de alguns minutos.';
+  if(code==='auth/network-request-failed') return 'Sem ligação. Verifica a internet e tenta novamente.';
+  if(code==='auth/user-disabled') return 'Esta conta está desactivada.';
+  if(code==='auth/unauthorized-domain') return 'Este endereço não está autorizado no Firebase. Adiciona o domínio em Authentication → Settings → Authorized domains.';
+  if(code==='auth/api-key-not-valid'||code==='auth/invalid-api-key') return 'Configuração Firebase inválida (apiKey).';
+  if(code==='auth/operation-not-allowed') return 'O início de sessão por email/palavra-passe não está activado no Firebase.';
+  return 'Não foi possível entrar. Verifica o email e a palavra-passe.';
+}
+function fbShowLogin(){
+  document.body.classList.add('auth-locked');
+  const s=document.getElementById('login-screen');
+  if(s) s.classList.remove('hidden');
+}
+function fbHideLogin(){
+  document.body.classList.remove('auth-locked');
+  const s=document.getElementById('login-screen');
+  if(s) s.classList.add('hidden');
+}
+function fbToggleConfigBox(){
+  const box=document.getElementById('login-config-box');
+  if(!box) return;
+  const cfg=fbReadConfig();
+  box.style.display=(!cfg||!cfg.apiKey||!cfg.databaseURL)?'block':'none';
+}
+function fbOnAuth(user){
+  fbUser=user||null;
+  if(fbUser){
+    fbHideLogin();
+    if(!appStarted){
+      appStarted=true;
+      init();
+    }else if(!fbListening){
+      fbInit();
+    }
+  }else{
+    fbStopSync();
+    fbShowLogin();
+  }
+}
+function fbStartAuthGate(){
+  fbShowLogin();
+  fbToggleConfigBox();
+  if(typeof firebase==='undefined'||!firebase.auth){
+    fbShowLoginError('Não foi possível carregar o início de sessão.');
+    return;
+  }
+  if(!fbEnsureApp()) return;
+  const watch=()=>{fbAuth.onAuthStateChanged(fbOnAuth);};
+  fbAuth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).then(watch, watch);
+}
+function fbLogin(ev){
+  if(ev) ev.preventDefault();
+  fbClearLoginError();
+  if(!fbAuth){
+    fbShowLoginError('Configuração Firebase em falta neste dispositivo. Cola o firebaseConfig em baixo.');
+    return false;
+  }
+  const email=(document.getElementById('login-email').value||'').trim();
+  const password=document.getElementById('login-password').value||'';
+  if(!email||!password){
+    fbShowLoginError('Indica o email e a palavra-passe.');
+    return false;
+  }
+  const btn=document.getElementById('login-submit');
+  if(btn){btn.disabled=true;btn.textContent='A entrar…';}
+  fbAuth.signInWithEmailAndPassword(email, password).catch(err=>{
+    fbShowLoginError(fbAuthErrorMessage(err));
+  }).finally(()=>{
+    if(btn){btn.disabled=false;btn.textContent='Entrar';}
+  });
+  return false;
+}
+function fbLogout(){
+  const pwd=document.getElementById('login-password');
+  if(pwd) pwd.value='';
+  fbClearLoginError();
+  // Stop sync before signOut so a pending save cannot flush after the session ends.
+  fbStopSync();
+  fbShowLogin();
+  if(fbAuth) fbAuth.signOut().catch(()=>{});
+}
+function fbSaveLoginConfig(){
+  const raw=(document.getElementById('login-fb-config').value||'').trim();
+  const cfg=parseFirebaseConfig(raw);
+  if(!cfg||!cfg.apiKey||!cfg.databaseURL){
+    fbShowLoginError('Config Firebase inválida: são precisos apiKey e databaseURL.');
+    return;
+  }
+  localStorage.setItem(FB_CONFIG_KEY, JSON.stringify(cfg));
+  location.reload();
+}
+fbStartAuthGate();
 </script>
 </body>
 </html>
